@@ -23,8 +23,8 @@ This document covers how to publish a new version and how users upgrade.
 
    ```powershell
    cargo build -p antheia-app --release
-   powershell -NoProfile -ExecutionPolicy Bypass -File scripts/native-smoke.ps1
-   powershell -NoProfile -ExecutionPolicy Bypass -File scripts/native-smoke.ps1 -Blocks
+   powershell -NoProfile -ExecutionPolicy Bypass -File scripts/native-smoke.ps1 -Executable target/release/antheia-md.exe
+   powershell -NoProfile -ExecutionPolicy Bypass -File scripts/native-smoke.ps1 -Executable target/release/antheia-md.exe -Blocks
    ```
 
 6. Open documents in UTF-8, UTF-16 and GB18030, with LF and CRLF line endings; edit and save them, and confirm the encoding and line endings are unchanged.
@@ -36,8 +36,19 @@ When dependencies change, run `bash scripts/gen-notices.sh` first to update `THI
 
 After changing the application icon, regenerate `antheia.res` with `llvm-rc antheia.rc` in `crates/antheia-app/windows/`.
 
+On macOS, install Xcode Command Line Tools and run the following commands to build the app bundle, DMG and ZIP for Intel and Apple Silicon. The output directory's `logs` folder contains build and architecture check results.
+
+```bash
+rustup target add x86_64-apple-darwin aarch64-apple-darwin
+bash scripts/macos/build-universal.sh /tmp/antheia-macos-output
+```
+
+The macOS bundle uses an ad-hoc signature and is unnotarized. Release notes should state where the app was run. Apple Silicon compilation and architecture checks still need hardware usage feedback.
+
 ## How users upgrade
 
 Windows automatic silent updates are enabled by default. After startup, the app downloads a stable release in the background and verifies it against the SHA-256 digest provided by GitHub for the asset. A passive notice asks the user to restart when the update is ready. Installation runs silently after the app exits, and the next launch confirms the installed version. Settings can disable startup checks and automatic updates independently. The About page and command palette can also check manually and open the download page when automatic updates are disabled.
 
 The installer installs per user, leaves the system's default-app settings alone, and does not delete settings or recovery data under `%APPDATA%\Antheia-MD`. Users of the single-file version close the program and replace the old `antheia-md.exe` with the new one.
+
+Upgrading from the official 0.2.1 release or earlier to 0.3.0 requires one manual download and installation. Update macOS by downloading a new bundle. Its settings and recovery data live in `~/Library/Application Support/Antheia-MD`.

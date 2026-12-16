@@ -27,14 +27,19 @@ pub(super) enum Event {
     Settings,
     /// A file dialog closed: window, the request that opened it, and the selected paths.
     FileDialog(Window, Arc<Id>, Option<Vec<PathBuf>>),
+    /// A drag out of a window ended.
+    DragOut(Window, crate::DragEnd),
     /// The user quit the application (macOS).
     Quit,
     /// The user opened the application again while it runs (macOS).
     Reopen,
-    /// antheia patch: Documents opened through Finder.
+    /// Documents opened through the desktop.
     OpenFiles(Vec<PathBuf>),
     /// Screens were connected, removed or rearranged, or their work areas changed.
     Screens,
+    /// Android's UI thread handed over input, such as a press of back: draw the windows.
+    #[cfg(target_os = "android")]
+    Redraw,
 }
 
 impl From<accesskit_winit::Event> for Event {
@@ -86,7 +91,7 @@ impl<A: App> Runner<A> {
         let waker = Waker::new(move || {
             let _ = wake.send_event(Event::Wake);
         });
-        // antheia patch: register before launch, so Finder's initial open event is retained.
+        // Register before the event loop starts so Finder's initial open event is retained.
         let (quit, reopen, files) = (proxy.clone(), proxy.clone(), proxy.clone());
         platform::handle_app_events(
             move || {
@@ -99,6 +104,13 @@ impl<A: App> Runner<A> {
                 let _ = files.send_event(Event::OpenFiles(paths));
             },
         );
+        #[cfg(target_os = "android")]
+        {
+            let wake = proxy.clone();
+            platform::android::set_wake(move || {
+                let _ = wake.send_event(Event::Redraw);
+            });
+        }
         let shared = Shared {
             proxy,
             trace: std::env::var_os("CPUI_TRACE").is_some(),
@@ -401,6 +413,8 @@ impl<A: App> Runner<A> {
             platform::keep_sizing_frame(window);
             if view.options.fullscreen {
                 window.set_fullscreen(Some(Fullscreen::Borderless(None)));
+            } else if view.options.fills_screen() {
+                window.set_maximized(true);
             }
         }
         view.set_click_through(Some(view.options.click_through));
@@ -638,12 +652,14 @@ impl<A: App> ApplicationHandler<Event> for Runner<A> {
                 self.update(event_loop, false);
                 self.redraw_all();
             }
+            #[cfg(target_os = "android")]
+            Event::Redraw => self.redraw_all(),
             Event::Reopen => self.update(event_loop, true),
-            Event::OpenFiles(paths) => {
-                self.app.open_files(paths);
-                self.update(event_loop, false);
-                self.redraw_all();
-            }
+              Event::OpenFiles(paths) => {
+                  self.app.open_files(paths);
+                  self.update(event_loop, false);
+                  self.redraw_all();
+              }
             Event::Settings => {
                 self.views.iter_mut().for_each(View::system_appearance_changed);
                 self.desktop_text_changed();
@@ -658,6 +674,11 @@ impl<A: App> ApplicationHandler<Event> for Runner<A> {
             Event::FileDialog(key, request, paths) => {
                 if let Some(view) = self.views.iter_mut().find(|v| v.key == key) {
                     view.file_dialog_closed(&request, paths, trace);
+                }
+            }
+            Event::DragOut(key, end) => {
+                if let Some(view) = self.views.iter_mut().find(|v| v.key == key) {
+                    view.drag_out_ended(end);
                 }
             }
             Event::Access(event) => {
@@ -742,9 +763,17 @@ impl<A: App> ApplicationHandler<Event> for Runner<A> {
             WindowEvent::RedrawRequested => {
                 platform::take_text(&mut view.ctx.input, trace);
                 view.read_touchpad();
+                #[cfg(any(windows, target_os = "macos"))]
+                view.read_drops();
                 self.frame(event_loop, index);
             }
-            event => view.input(event, trace),
+            event => {
+                let sized = matches!(event, WindowEvent::Resized(_));
+                view.input(event, trace);
+                if sized && view.draws_rescaled() {
+                    self.frame(event_loop, index);
+                }
+            }
         }
     }
 

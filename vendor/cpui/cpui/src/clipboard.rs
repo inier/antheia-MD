@@ -281,12 +281,12 @@ pub(crate) fn dib_rgba(dib: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
 #[cfg(test)]
 mod tests;
 
-/// 剪贴板里的文字，换行为 `\n`；帧外也能读（antheia patch：命令不在帧里执行）。
+/// Returns text from the system clipboard, with line endings normalized to `\n`.
 pub fn text() -> Option<String> {
     crate::platform::clipboard_text()
 }
 
-/// 把 `text` 写进剪贴板（antheia patch）。
+/// Writes text to the system clipboard.
 pub fn set_text(text: &str) {
     crate::platform::set_clipboard_text(text);
 }

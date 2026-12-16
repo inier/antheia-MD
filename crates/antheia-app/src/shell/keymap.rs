@@ -16,10 +16,39 @@ pub(crate) fn commands() -> impl Iterator<Item = Cmd> {
     Cmd::ALL.iter().copied().chain([Cmd::Palette])
 }
 
-/// 当前生效的表：(组合键, 命令)。
-static TABLE: RwLock<Vec<(Shortcut, Cmd)>> = RwLock::new(Vec::new());
-/// 用户改过的，原样留着给设置页和标签用。
-static CUSTOM: RwLock<BTreeMap<String, String>> = RwLock::new(BTreeMap::new());
+struct Keymap {
+    table: RwLock<Vec<(Shortcut, Cmd)>>,
+    custom: RwLock<BTreeMap<String, String>>,
+}
+
+impl Keymap {
+    const fn new() -> Self {
+        Self {
+            table: RwLock::new(Vec::new()),
+            custom: RwLock::new(BTreeMap::new()),
+        }
+    }
+}
+
+#[cfg(not(test))]
+static KEYMAP: Keymap = Keymap::new();
+
+#[cfg(test)]
+thread_local! {
+    // Workbench 测试各有独立设置，快捷键表也随测试线程隔离。
+    static KEYMAP: Keymap = const { Keymap::new() };
+}
+
+fn with_keymap<T>(use_keymap: impl FnOnce(&Keymap) -> T) -> T {
+    #[cfg(test)]
+    {
+        KEYMAP.with(use_keymap)
+    }
+    #[cfg(not(test))]
+    {
+        use_keymap(&KEYMAP)
+    }
+}
 
 /// 命令的存储名。
 pub(crate) fn id(cmd: Cmd) -> String {
@@ -49,44 +78,56 @@ pub(crate) fn install(custom: &BTreeMap<String, String>) {
             Some((parse(text)?, c))
         })
         .collect();
-    if let Ok(mut t) = TABLE.write() {
-        *t = table;
-    }
-    if let Ok(mut c) = CUSTOM.write() {
-        *c = custom.clone();
-    }
+    with_keymap(|keymap| {
+        if let Ok(mut t) = keymap.table.write() {
+            *t = table;
+        }
+        if let Ok(mut c) = keymap.custom.write() {
+            *c = custom.clone();
+        }
+    });
 }
 
 /// 命令现在的快捷键（写法同菜单），没有时为空串。
 pub(crate) fn label(cmd: Cmd) -> String {
-    let custom = CUSTOM.read().ok().and_then(|c| c.get(&id(cmd)).cloned());
+    let custom = with_keymap(|keymap| {
+        keymap.custom.read().ok().and_then(|c| c.get(&id(cmd)).cloned())
+    });
     custom.unwrap_or_else(|| default_key(cmd).into_owned())
 }
 
 /// 用户是否改过这个命令的快捷键。
 pub(crate) fn changed(cmd: Cmd) -> bool {
-    CUSTOM.read().is_ok_and(|c| c.get(&id(cmd)).is_some_and(|k| k != default_key(cmd).as_ref()))
+    with_keymap(|keymap| {
+        keymap.custom.read().is_ok_and(|c| {
+            c.get(&id(cmd)).is_some_and(|key| key != default_key(cmd).as_ref())
+        })
+    })
 }
 
 /// 按下的组合键对应的命令。
 pub(crate) fn lookup(s: Shortcut) -> Option<Cmd> {
     let s = normalize(s);
-    let table = TABLE.read().ok()?;
-    let found = table.iter().find(|(k, _)| *k == s).map(|&(_, c)| c);
-    // Ctrl+R 是「查找文件」的老入口，没改过时照样认。
-    found.or_else(|| (Some(s) == parse("Ctrl+R") && !changed(Cmd::OpenRecent)).then_some(Cmd::OpenRecent))
+    with_keymap(|keymap| {
+        let table = keymap.table.read().ok()?;
+        let found = table.iter().find(|(k, _)| *k == s).map(|&(_, c)| c);
+        // Ctrl+R 是「查找文件」的老入口，没改过时照样认。
+        found.or_else(|| (Some(s) == parse("Ctrl+R") && !changed(Cmd::OpenRecent)).then_some(Cmd::OpenRecent))
+    })
 }
 
 /// 编辑器不该自己处理、要交给外壳的组合键：用户新设的组合键，以及改掉了的默认组合键
 /// （它现在属于别的命令，或者谁也不属于）。
 pub(crate) fn taken_from_editor() -> Vec<Shortcut> {
-    let Ok(custom) = CUSTOM.read() else { return Vec::new() };
-    let mut out = Vec::new();
-    for c in commands().filter(|&c| changed(c)) {
-        out.extend(parse(default_key(c).as_ref()));
-        out.extend(custom.get(&id(c)).and_then(|k| parse(k)));
-    }
-    out
+    with_keymap(|keymap| {
+        let Ok(custom) = keymap.custom.read() else { return Vec::new() };
+        let mut out = Vec::new();
+        for c in commands().filter(|&c| changed(c)) {
+            out.extend(parse(default_key(c).as_ref()));
+            out.extend(custom.get(&id(c)).and_then(|k| parse(k)));
+        }
+        out
+    })
 }
 
 /// 同一个键带 Shift 时，有的平台报的是上档字符（`!`、`?`）：统一回下档的键，字母统一小写。

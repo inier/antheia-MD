@@ -242,6 +242,7 @@ mod tests {
         workbench.apply_pick(Pick::Done);
         workbench.apply_pick(Pick::ResetRow(Cmd::Save));
 
+        std::thread::spawn(|| keymap::install(&Default::default())).join().unwrap();
         let shortcut = keymap::parse(&save_key).unwrap();
         assert_eq!(keymap::lookup(shortcut), Some(Cmd::Save));
         assert!(!keymap::changed(Cmd::Save));

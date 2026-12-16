@@ -18,28 +18,79 @@ impl Laid {
         let last = self.block_of(to).map_or(self.blocks.len(), |b| b + 1);
         // (块, 行框 y, 行高) → [x0, x1]
         let mut lines: Vec<(usize, f32, f32, f32, f32)> = Vec::new();
+        let mut has_text_line = vec![false; last.saturating_sub(first)];
+        let mut current_block = None;
+        let mut block_line_start = 0;
+        let mut block_lines_sorted = true;
         for s in self.spans(first..last) {
+            if current_block != Some(s.block) {
+                current_block = Some(s.block);
+                block_line_start = lines.len();
+                block_lines_sorted = true;
+            }
             let r0 = self.ranges[s.block].start;
             let start = r0 + s.span.source.unwrap_or(0) as usize;
             if to <= start {
                 continue;
             }
-            let k0 = if from <= start { 0 } else { s.span.char_at_source(s.text, from - r0).unwrap_or(0) };
-            let k1 = s.span.char_at_source(s.text, to - r0).unwrap_or(s.span.advances.len());
+            let k0 = if from <= start {
+                0
+            } else {
+                s.span.char_at_source(s.text, from - r0).unwrap_or(0)
+            };
+            let k1 = s
+                .span
+                .char_at_source(s.text, to - r0)
+                .unwrap_or(s.span.advances.len());
             if k1 <= k0 {
                 continue;
             }
             let x0 = s.x + s.span.advances[..k0].iter().sum::<f32>();
             let x1 = s.x + s.span.advances[..k1].iter().sum::<f32>();
             let (y, h) = line_box(s.top + s.baseline, s.size);
-            match lines.iter_mut().find(|l| l.0 == s.block && (l.1 - y).abs() < h * 0.5) {
-                Some(l) => {
-                    l.3 = l.3.min(x0);
-                    l.4 = l.4.max(x1);
-                    l.1 = l.1.min(y);
-                    l.2 = l.2.max(h);
+            let tolerance = h * 0.5;
+            let found = if block_lines_sorted {
+                let block_lines = &lines[block_line_start..];
+                let start = block_lines.partition_point(|line| line.1 <= y - tolerance);
+                block_lines
+                    .get(start)
+                    .filter(|line| (line.1 - y).abs() < tolerance)
+                    .map(|_| block_line_start + start)
+            } else {
+                lines[block_line_start..]
+                    .iter()
+                    .position(|line| (line.1 - y).abs() < tolerance)
+                    .map(|offset| block_line_start + offset)
+            };
+            match found {
+                Some(i) => {
+                    {
+                        let l = &mut lines[i];
+                        l.3 = l.3.min(x0);
+                        l.4 = l.4.max(x1);
+                        l.1 = l.1.min(y);
+                        l.2 = l.2.max(h);
+                    }
+                    let new_y = lines[i].1;
+                    let previous_y = i
+                        .checked_sub(1)
+                        .and_then(|previous| lines.get(previous))
+                        .map(|line| line.1);
+                    let next_y = lines.get(i + 1).map(|line| line.1);
+                    if previous_y.is_some_and(|previous| previous > new_y)
+                        || next_y.is_some_and(|next| new_y > next)
+                    {
+                        block_lines_sorted = false;
+                    }
                 }
-                None => lines.push((s.block, y, h, x0, x1)),
+                None => {
+                    if lines.len() > block_line_start && lines.last().is_some_and(|line| line.1 > y)
+                    {
+                        block_lines_sorted = false;
+                    }
+                    lines.push((s.block, y, h, x0, x1));
+                    has_text_line[s.block - first] = true;
+                }
             }
         }
         lines.sort_by(|a, b| a.1.total_cmp(&b.1));
@@ -51,7 +102,6 @@ impl Laid {
             .map(|(i, &(_, y, h, x0, x1))| {
                 // 不是最后一行：行尾多出一小段，表示换行符也在选区里（与 Typora 一致，不铺满整行）。
                 let x1 = if i + 1 < n { x1 + 6.0 } else { x1 };
-                let _ = right;
                 (x0, y, (x1 - x0).max(4.0), h)
             })
             .collect();
@@ -59,7 +109,7 @@ impl Laid {
         for i in first..last.min(self.blocks.len()) {
             let r = &self.ranges[i];
             let b = &self.blocks[i].1;
-            if from <= r.start && r.end <= to && !lines.iter().any(|l| l.0 == i) && b.height > 0.0 {
+            if from <= r.start && r.end <= to && !has_text_line[i - first] && b.height > 0.0 {
                 rects.push((0.0, self.tops[i], right, b.height));
             }
         }
@@ -71,7 +121,12 @@ impl Laid {
         let mut out: Vec<(f32, f32, usize)> = Vec::new();
         for s in self.spans(0..self.blocks.len()) {
             let (y, h) = line_box(s.top + s.baseline, s.size);
-            match out.iter_mut().rev().take(8).find(|l| l.2 == s.block && (l.0 - y).abs() < h * 0.5) {
+            match out
+                .iter_mut()
+                .rev()
+                .take(8)
+                .find(|l| l.2 == s.block && (l.0 - y).abs() < h * 0.5)
+            {
                 Some(l) => {
                     l.0 = l.0.min(y);
                     l.1 = l.1.max(y + h);

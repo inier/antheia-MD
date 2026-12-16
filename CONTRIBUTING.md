@@ -12,7 +12,7 @@
 
 ## 构建
 
-需要 Rust 1.85 或更新的版本（Rust 2024）。在 Windows 上使用 MSVC 工具链：
+需要当前稳定版 Rust（Rust 2024）。在 Windows 上使用 MSVC 工具链：
 
 ```powershell
 git clone https://github.com/zzhlunark/antheia-MD.git
@@ -21,6 +21,8 @@ cargo build -p antheia-app --release
 ```
 
 产物在 `target/release/antheia-md.exe`。release 构建开了完整的链接期优化，第一次会比较慢。
+
+macOS 上先安装 Xcode Command Line Tools，用同一条 Cargo 命令构建，产物在 `target/release/antheia-md`。生成 Universal 应用包与 DMG 的命令见 [发布说明](docs/RELEASE.md)。
 
 除了 antheia-app 和 antheia-view，其余 crate 都不依赖窗口，可以在任何平台上编译和测试。在 Linux 或 macOS 上，`bash scripts/check-windows.sh` 会交叉检查 Windows 目标能否编译通过。
 

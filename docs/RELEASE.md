@@ -23,8 +23,8 @@
 
    ```powershell
    cargo build -p antheia-app --release
-   powershell -NoProfile -ExecutionPolicy Bypass -File scripts/native-smoke.ps1
-   powershell -NoProfile -ExecutionPolicy Bypass -File scripts/native-smoke.ps1 -Blocks
+   powershell -NoProfile -ExecutionPolicy Bypass -File scripts/native-smoke.ps1 -Executable target/release/antheia-md.exe
+   powershell -NoProfile -ExecutionPolicy Bypass -File scripts/native-smoke.ps1 -Executable target/release/antheia-md.exe -Blocks
    ```
 
 6. 打开 UTF-8、UTF-16、GB18030 编码以及 LF、CRLF 换行的文档，编辑后保存，确认编码和换行保持原样。
@@ -36,8 +36,19 @@
 
 更换应用图标后，在 `crates/antheia-app/windows/` 下用 `llvm-rc antheia.rc` 重新生成 `antheia.res`。
 
+macOS 上安装 Xcode Command Line Tools 后，运行以下命令生成包含 Intel 与 Apple Silicon 架构的应用包、DMG 和 ZIP。输出目录中的 `logs` 保存构建与架构检查结果。
+
+```bash
+rustup target add x86_64-apple-darwin aarch64-apple-darwin
+bash scripts/macos/build-universal.sh /tmp/antheia-macos-output
+```
+
+macOS 包使用 ad-hoc 签名，尚未公证。发布说明应写明实际运行验证的平台，Apple Silicon 的编译与架构检查仍需实机使用反馈。
+
 ## 用户怎样升级
 
 Windows 自动静默更新默认开启，启动后在后台下载正式版，使用 GitHub 资产自带的 SHA-256 摘要校验。准备好后显示重启提示，应用退出后静默安装，下次启动提示更新成功。设置中可以分别关闭启动检查和自动更新。设置的「关于」页和命令面板都能手动检查，自动更新关闭时会打开下载页。
 
 安装包按用户安装，不改系统的默认程序设置，也不删除 `%APPDATA%\Antheia-MD` 下的设置和恢复数据。单文件版的用户关闭程序后，用新的 `antheia-md.exe` 替换旧的即可。
+
+从 0.2.1 及更早正式版升级到 0.3.0，需要手动下载安装一次。macOS 当前通过下载新包手动升级，设置和恢复数据保存在 `~/Library/Application Support/Antheia-MD`。

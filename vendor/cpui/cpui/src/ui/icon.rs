@@ -157,6 +157,12 @@ impl<'a> Ui<'a> {
         Element::new(self, icon)
     }
 
+    /// Draws an icon without making it an interactive widget. Pointer events are handled by the
+    /// containing control.
+    pub fn glyph(&mut self, name: IconName, size: f32, color: Color) {
+        self.icon_leaf(name, size, color);
+    }
+
     /// The node of an icon slot, `size` square, which ignores the pointer: a built-in icon in
     /// `color`, or a bitmap fitted inside.
     pub(super) fn icon_slot(&mut self, icon: &IconSource, size: f32, color: Color) -> u32 {
@@ -169,12 +175,6 @@ impl<'a> Ui<'a> {
         let (w, h) = (w as f32 * fit, h as f32 * fit);
         let style = Style::default().w(w).h(h).mx((size - w) / 2.0).my((size - h) / 2.0);
         self.leaf(style, (0.0, 0.0), Content::Image(bitmap.clone()))
-    }
-
-    /// 不接收指针的图标，点击归外层控件（antheia patch：[`Ui::icon`] 本身是控件，放在按钮里会
-    /// 抢走点击）。
-    pub fn glyph(&mut self, name: IconName, size: f32, color: Color) {
-        self.icon_leaf(name, size, color);
     }
 
     /// An icon node that ignores the pointer.
@@ -207,9 +207,11 @@ impl Shapes {
     /// [`IconName::placement`] says.
     pub(crate) fn of(name: IconName, rect: Rect, scale: f32) -> Shapes {
         let source = name.shapes();
+        debug_assert!(
+            source.len() <= MOST,
+            "an icon of more shapes than are drawn"
+        );
         let side = rect.w * scale;
-        // antheia patch: 各尺寸图标共用一种线宽（1.5 px，大图标至多 2 px），一排 14–16 px 的
-        // 图标看起来是同一套。
         let width = (cpui_icons::STROKE_WIDTH * rect.w / cpui_icons::GRID).clamp(1.5, 2.0);
         let place = name.placement(side, width * scale);
         let unit = place.side / scale / cpui_icons::GRID;
@@ -221,6 +223,7 @@ impl Shapes {
         let mut shapes = Shapes {
             items: [Stroke::Line(0.0, 0.0, 0.0, 0.0); MOST],
             len: 0,
+            // Every icon of a size is drawn with strokes of one width.
             width,
         };
         for (slot, shape) in shapes.items.iter_mut().zip(&source) {

@@ -25,8 +25,7 @@ use crate::{
 /// Holds the fonts, glyph cache and presentation target, and draws whole frames.
 pub struct Renderer {
     pub(crate) target: Target,
-    /// May be shared by the windows of one thread.
-    /// The fonts and glyph cache, which other renderers may share.
+    /// The fonts and glyph cache, which the other windows of the thread may share.
     pub(crate) fonts: FontSystem,
     pub(crate) strokes: StrokeCache,
     scratch: Scratch,
@@ -39,6 +38,8 @@ pub struct Renderer {
     text_antialias: TextAntialias,
     /// The system scale factor times [`Self::zoom`]; see [`Self::resize`] and [`Self::set_zoom`].
     pub(crate) scale: f32,
+    /// The system scale factor: kept, since dividing the zoom back out of `scale` drifts.
+    display: f32,
     zoom: f32,
     /// `0xAARRGGBB`.
     pub(crate) background: u32,
@@ -143,25 +144,32 @@ impl FontSystem {
         self.0.borrow().metrics(font.kind, font.size)
     }
 
-    /// `c` 的步进，同 [`Frame::advance`]（antheia patch：帧外排版）。
+    /// Returns the advance of one character without requiring a drawing frame.
+    ///
+    /// This is used by layouts that place characters individually so their measured and drawn
+    /// positions stay identical.
     pub fn advance(&self, font: Font, c: char) -> f32 {
         let (kind, style, size) = font.parts();
         self.0.borrow_mut().lookup_styled(kind, style, size, c).advance
     }
 
-    /// `c` 的墨迹在基线上、下各伸多远（缩放 1），同 [`Frame::ink`]（antheia patch：帧外公式排版）。
+    /// Returns how far one character's ink reaches above and below its baseline.
+    ///
+    /// The raster settings match the frame-independent measurements used by the editor.
     pub fn ink(&self, font: Font, c: char) -> Option<(f32, f32)> {
         use crate::text::antialias::Raster;
         use crate::text::glyphs::GlyphKey;
+
         static LINEAR: [u8; 256] = {
-            let mut t = [0u8; 256];
-            let mut i = 0;
-            while i < 256 {
-                t[i] = i as u8;
-                i += 1;
+            let mut table = [0u8; 256];
+            let mut at = 0;
+            while at < table.len() {
+                table[at] = at as u8;
+                at += 1;
             }
-            t
+            table
         };
+
         let (kind, style, size) = font.parts();
         let mut cache = self.0.borrow_mut();
         let resolved = cache.lookup_styled(kind, style, size, c);
@@ -174,6 +182,7 @@ impl FontSystem {
             oblique: style.italic && !cache.fonts.is_italic_slot(resolved.slot),
             widen: resolved.widen,
             squeeze: 0,
+            fit: 0,
             dark: false,
             raster: Raster::Grayscale,
             hinted: cache.hinting,
@@ -412,7 +421,7 @@ fn plan(
             if inside != area {
                 region.add(area);
             }
-            region.add(offset(inside, by).intersect(rect));
+            region.add(inside.translate(by).intersect(rect));
         }
         if let Some((_, (dx, dy))) = change.moved {
             by = (by.0 + dx, by.1 + dy);
@@ -423,15 +432,6 @@ fn plan(
         return Some((region, None));
     }
     Some((region, (by != (0, 0)).then_some((rect, by))))
-}
-
-fn offset(rect: IRect, (dx, dy): (i32, i32)) -> IRect {
-    IRect {
-        x0: rect.x0 + dx,
-        y0: rect.y0 + dy,
-        x1: rect.x1 + dx,
-        y1: rect.y1 + dy,
-    }
 }
 
 /// The parts of `rect` that moving its pixels by `(dx, dy)` leaves behind.
@@ -695,6 +695,7 @@ impl Renderer {
             dark: is_dark(background),
             text_antialias,
             scale,
+            display: scale,
             zoom: 1.0,
             background: background.argb(),
             cover: None,
@@ -874,7 +875,7 @@ impl Renderer {
             return;
         }
         self.stale = true;
-        self.scale = self.scale / self.zoom * zoom;
+        self.scale = self.display * zoom;
         self.zoom = zoom;
     }
 
@@ -944,7 +945,8 @@ impl Renderer {
         let scale = window.scale_factor();
 
         let before = (presenter.size(), self.scale);
-        self.scale = scale as f32 * self.zoom;
+        self.display = scale as f32;
+        self.scale = self.display * self.zoom;
         // The buffer's pixel density follows the display, not the zoom.
         presenter.resize(size.width, size.height, scale);
         self.stale |= (presenter.size(), self.scale) != before;
@@ -1182,6 +1184,31 @@ impl Renderer {
             });
             // The image shows through the background and the base layer.
             let tinted = |argb: u32| wall.map(|wall| wall.tinted(Color::hex(argb & 0x00ff_ffff)));
+            // Draws the frame onto `canvas`, already cleared to what lies under it.
+            let mut draw = |canvas: Canvas<'_>| {
+                let mut frame = Frame {
+                    pending: (canvas.threads > 1).then_some(&mut *pending),
+                    canvas,
+                    glyphs: &mut *glyphs,
+                    strokes: &mut *strokes,
+                    scratch: &mut *scratch,
+                    gamma,
+                    dark,
+                    antialias,
+                    opaque: !transparent,
+                    scale,
+                    bounds,
+                    limit: all,
+                    shift: (0, 0),
+                    opacity: 1.0,
+                    background,
+                    based,
+                    toward: None,
+                    wall,
+                };
+                user(&mut frame);
+                frame.flush();
+            };
             // An `age`-frames-old buffer needs the later changes; unknown or too old redraws all.
             let total = i64::from(all.x1) * i64::from(all.y1);
             let plan = requested
@@ -1212,28 +1239,7 @@ impl Renderer {
                     for &(area, color) in based {
                         canvas.rect(area, color, rect, None, tinted(color));
                     }
-                    let mut frame = Frame {
-                        pending: (canvas.threads > 1).then_some(&mut *pending),
-                        canvas,
-                        glyphs: &mut *glyphs,
-                        strokes: &mut *strokes,
-                        scratch: &mut *scratch,
-                        gamma,
-                        dark,
-                        antialias,
-                        opaque: !transparent,
-                        scale,
-                        bounds,
-                        limit: all,
-                        shift: (0, 0),
-                        opacity: 1.0,
-                        background,
-                        based,
-                        toward: None,
-                        wall,
-                    };
-                    user(&mut frame);
-                    frame.flush();
+                    draw(canvas);
                 }
                 return Some(painted);
             }
@@ -1258,33 +1264,15 @@ impl Renderer {
             } else {
                 canvas.fill_layered(background, based);
             }
-            let mut frame = Frame {
-                pending: (canvas.threads > 1).then_some(pending),
-                canvas,
-                glyphs,
-                strokes,
-                scratch,
-                gamma,
-                dark,
-                antialias,
-                opaque: !transparent,
-                scale,
-                bounds,
-                limit: all,
-                shift: (0, 0),
-                opacity: 1.0,
-                background,
-                based,
-                toward: None,
-                wall,
-            };
-            user(&mut frame);
-            frame.flush();
+            draw(canvas);
             None
         };
 
+        // A presenter that finds no buffer returns without painting.
+        let mut ran = false;
         let drawn = match &mut self.target {
             Target::Window(window, presenter) => presenter.frame(|canvas, age| {
+                ran = true;
                 let painted = paint(canvas, age);
                 window.pre_present_notify();
                 painted
@@ -1295,6 +1283,7 @@ impl Renderer {
                 let age = (drawn != 0).then(|| (images.serial + 1 - drawn) as u32);
                 let image = &mut images.images[k];
                 let (w, h) = (image.width as usize, image.height as usize);
+                ran = true;
                 let _ = paint(Canvas::new(&mut image.pixels, w, h, w), age);
                 images.serial += 1;
                 (images.drawn[k], images.last) = (images.serial, k);
@@ -1302,10 +1291,13 @@ impl Renderer {
             }
         };
         self.base.clear();
-        if drawn {
+        if drawn && ran {
             self.history.rotate_right(1);
             self.history[0] = requested.map(|damage| Change { damage, moved });
             self.stale = false;
+        } else if drawn {
+            // Nothing of this frame reached a buffer: the next one draws everything.
+            self.stale = true;
         }
         drawn
     }
@@ -1378,14 +1370,6 @@ impl Renderer {
             width: w as u32,
             height: h as u32,
         }
-    }
-}
-
-#[cfg(test)]
-impl Renderer {
-    /// Toggles hinting; call before drawing text, as cached bitmaps are kept.
-    fn set_hinting(&mut self, hinting: bool) {
-        self.fonts.0.borrow_mut().hinting = hinting;
     }
 }
 

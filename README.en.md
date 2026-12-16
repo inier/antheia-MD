@@ -38,10 +38,13 @@
 
 Grab a build from [Releases](https://github.com/zzhlunark/antheia-MD/releases):
 
-- `Antheia-MD-setup-<version>.exe` installs the app and can associate `.md` files.
-- `antheia-md.exe` is a single file you can run from any folder.
+- `Antheia-MD-setup-<version>.exe` installs the Windows app and can associate `.md` files.
+- `antheia-md.exe` is the Windows portable app you can run from any folder.
+- `Antheia-MD-<version>-macos-universal.dmg` is the macOS universal test build. Open it and drag the app into Applications. A ZIP app bundle is also available.
 
-Windows only for now; other platforms are planned. Settings and recovery data live in `%APPDATA%\Antheia-MD`.
+The macOS bundle includes Intel and Apple Silicon architectures. Basic editing has been verified in an Intel macOS virtual machine. Apple Silicon still needs hardware testing. The bundle is unnotarized, so macOS may show a security prompt when opening it for the first time.
+
+Silent updates are enabled by default on Windows. Update macOS by downloading a new bundle. Settings and recovery data live in `%APPDATA%\Antheia-MD` on Windows and `~/Library/Application Support/Antheia-MD` on macOS.
 
 To build from source or contribute, see the [contributing guide](CONTRIBUTING.en.md).
 

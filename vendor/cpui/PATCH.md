@@ -1,7 +1,7 @@
 # cpui 本地补丁
 
-来源：https://github.com/DEEIX-AI/cpui ，标签 v0.2.1（提交 bab8455，2026-12-10），Apache-2.0，LICENSE 与 NOTICE 原样保留。
-只拷了 `cpui`、`cpui-render`、`cpui-icons` 三个 crate（`cpui-notify` 用不上）；Cargo.toml 里的 workspace 继承展开成了具体值，`[lints]` 继承去掉。
+来源：https://github.com/DEEIX-AI/cpui，标签 v0.3.0（2026-12-12），commit `6987c46fff839ce23111bcb3754d167e0b4d6978`，Apache-2.0，LICENSE 与 NOTICE 原样保留。
+同步了 `cpui`、`cpui-render`、`cpui-icons` 三个运行时 crate。Cargo.toml 里的 workspace 继承展开成了具体值，`[lints]` 继承去掉。
 
 改动（都标了 `antheia patch`）：
 
@@ -15,7 +15,9 @@
 - `cpui/src/ui/icon.rs` `Shapes::of`：各尺寸图标共用一种线宽（`clamp(1.5, 2.0)` 逻辑像素），14–16 px 的工具栏图标看起来是同一套；落位交给上游的 `IconName::placement`。
 - `cpui-icons/src/lib.rs`：`TableColumnRemove`、`TableRowRemove` 两个图标（删除表格列、行）。
 
-## 已由上游提供、不再打补丁（0.2.1）
+cpui 0.3.0 的损伤区域、滚动像素搬移、字体缓存和拖动阈值直接采用上游实现。项目只保留上面这些调用契约和图标差异。
+
+## 已由上游提供、不再打补丁（0.3.0）
 
 - 中键按下 / 松开 / 按住：`Input::middle_pressed`、`middle_released`、`middle_down`。
 - 滚轮是否按格：`Input::scroll_notches`。滚轮距离改按系统“每格滚几行”给出，编辑器折算回自己的步长。

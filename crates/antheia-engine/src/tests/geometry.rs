@@ -14,7 +14,9 @@ fn hit_roundtrips_caret_points_in_live_block() {
     let text = "# Title\n\nSome *words* here 中文 mixed.\n";
     for at in (0..=text.len()).filter(|&i| text.is_char_boundary(i)) {
         let e = open(text, at);
-        let Some((x, y, h)) = e.caret_point() else { continue };
+        let Some((x, y, h)) = e.caret_point() else {
+            continue;
+        };
         let hit = e.laid().unwrap().hit(x + 0.01, y + h / 2.0).unwrap();
         assert_eq!(hit.source, Some(at), "偏移 {at} 的光标位置点回来不是它自己");
     }
@@ -26,8 +28,16 @@ fn markers_reveal_only_when_caret_touches() {
     let away = open(text, 0);
     let near = open(text, 8);
     let shown = |e: &Engine| e.laid().unwrap().blocks[0].1.text.to_string();
-    assert!(shown(&near).contains("**"), "光标在粗体里时应露出 **：{:?}", shown(&near));
-    assert!(!shown(&away).contains("**bold**") || shown(&away).starts_with("plain"), "{:?}", shown(&away));
+    assert!(
+        shown(&near).contains("**"),
+        "光标在粗体里时应露出 **：{:?}",
+        shown(&near)
+    );
+    assert!(
+        !shown(&away).contains("**bold**") || shown(&away).starts_with("plain"),
+        "{:?}",
+        shown(&away)
+    );
 }
 
 #[test]
@@ -39,19 +49,128 @@ fn selection_rects_cover_the_range() {
 }
 
 #[test]
+fn selection_rects_match_the_previous_line_grouping() {
+    let documents = [
+        "A paragraph with **bold** and [a link](https://example.com) across words.\n\nA second paragraph.",
+        "```text\none\ntwo 中文\nthree\n```\n\n---\n",
+        "# Heading\n\n- first item with enough text to wrap onto another line\n- second item\n",
+    ];
+
+    for document in documents {
+        let engine = open(document, 0);
+        let laid = engine.laid().unwrap();
+        let offsets = document
+            .char_indices()
+            .map(|(at, _)| at)
+            .chain([document.len()])
+            .collect::<Vec<_>>();
+
+        for (index, &from) in offsets.iter().enumerate() {
+            let end = (index + 1 + offsets.len() / 8).min(offsets.len());
+            for &to in &offsets[index..end] {
+                assert_eq!(
+                    laid.selection_rects(from, to),
+                    previous_selection_rects(laid, from, to),
+                    "range {from}..{to} in {document:?}"
+                );
+            }
+        }
+    }
+}
+
+fn previous_selection_rects(laid: &Laid, from: usize, to: usize) -> Vec<(f32, f32, f32, f32)> {
+    if from >= to {
+        return Vec::new();
+    }
+    let first = laid.block_of(from).unwrap_or(0);
+    let last = laid
+        .block_of(to)
+        .map_or(laid.blocks.len(), |block| block + 1);
+    let mut lines: Vec<(usize, f32, f32, f32, f32)> = Vec::new();
+    for span in laid.spans(first..last) {
+        let range_start = laid.ranges[span.block].start;
+        let start = range_start + span.span.source.unwrap_or(0) as usize;
+        if to <= start {
+            continue;
+        }
+        let first_char = if from <= start {
+            0
+        } else {
+            span.span
+                .char_at_source(span.text, from - range_start)
+                .unwrap_or(0)
+        };
+        let last_char = span
+            .span
+            .char_at_source(span.text, to - range_start)
+            .unwrap_or(span.span.advances.len());
+        if last_char <= first_char {
+            continue;
+        }
+        let x0 = span.x + span.span.advances[..first_char].iter().sum::<f32>();
+        let x1 = span.x + span.span.advances[..last_char].iter().sum::<f32>();
+        let (y, height) = line_box(span.top + span.baseline, span.size);
+        match lines
+            .iter_mut()
+            .find(|line| line.0 == span.block && (line.1 - y).abs() < height * 0.5)
+        {
+            Some(line) => {
+                line.3 = line.3.min(x0);
+                line.4 = line.4.max(x1);
+                line.1 = line.1.min(y);
+                line.2 = line.2.max(height);
+            }
+            None => lines.push((span.block, y, height, x0, x1)),
+        }
+    }
+    lines.sort_by(|left, right| left.1.total_cmp(&right.1));
+    let right = laid.key.width;
+    let count = lines.len();
+    let mut rects = lines
+        .iter()
+        .enumerate()
+        .map(|(index, &(_, y, height, x0, x1))| {
+            let x1 = if index + 1 < count { x1 + 6.0 } else { x1 };
+            (x0, y, (x1 - x0).max(4.0), height)
+        })
+        .collect::<Vec<_>>();
+
+    for index in first..last.min(laid.blocks.len()) {
+        let range = &laid.ranges[index];
+        let block = &laid.blocks[index].1;
+        if from <= range.start
+            && range.end <= to
+            && !lines.iter().any(|line| line.0 == index)
+            && block.height > 0.0
+        {
+            rects.push((0.0, laid.tops[index], right, block.height));
+        }
+    }
+    rects
+}
+
+#[test]
 fn heading_reveal_keeps_height_stable() {
     let text = "intro\n\n## Heading\n\nbody\n";
     let away = open(text, 0);
     let near = open(text, 10);
     let h = |e: &Engine| e.laid().unwrap().height;
-    assert!((h(&away) - h(&near)).abs() < 0.5, "露出 ## 不应改变内容高度：{} vs {}", h(&away), h(&near));
+    assert!(
+        (h(&away) - h(&near)).abs() < 0.5,
+        "露出 ## 不应改变内容高度：{} vs {}",
+        h(&away),
+        h(&near)
+    );
 }
 
 #[test]
 fn source_mode_every_position_round_trips() {
     let doc = "# 标题\n\n- a **b**\n- [x] c\n\n| a | b |\n|---|---|\n\n```rust\nfn x() {}\n```\n";
     let mut e = Engine::new(doc, None);
-    let key = Key { source: true, ..Key::default() };
+    let key = Key {
+        source: true,
+        ..Key::default()
+    };
     e.layout(key, &Theme::light(), &mut Fake);
     let laid = e.laid().unwrap();
     assert!(laid.live.is_none());
@@ -67,7 +186,10 @@ fn source_layout_reuses_unchanged_text_and_updates_composition() {
     let doc = "# 标题\n\n正文 😀 with **formatting**\n\n结尾\n";
     let mut e = Engine::new(doc, None);
     e.source = true;
-    let key = Key { source: true, ..Key::default() };
+    let key = Key {
+        source: true,
+        ..Key::default()
+    };
     let theme = Theme::light();
     let tops = e.layout(key, &theme, &mut Fake).tops.as_ptr();
     for (at, _) in doc.char_indices() {
@@ -92,7 +214,10 @@ fn rendering_preserves_markdown_spelling_and_local_edits() {
     let mut e = Engine::new(doc, None);
     let theme = Theme::light();
     for source in [false, true, false] {
-        let key = Key { source, ..Key::default() };
+        let key = Key {
+            source,
+            ..Key::default()
+        };
         e.layout(key, &theme, &mut Fake);
         assert_eq!(e.buffer().text(), doc);
         assert_eq!(e.buffer().generation(), 0);
@@ -106,10 +231,23 @@ fn rendering_preserves_markdown_spelling_and_local_edits() {
 
 #[test]
 fn blank_after_trailing_block_keeps_it_rendered() {
-    for doc in ["```\ncode\n```\n", "a\n\n```rust\nfn x() {}\n```\n", "a\n\n---\n"] {
+    for doc in [
+        "```\ncode\n```\n",
+        "a\n\n```rust\nfn x() {}\n```\n",
+        "a\n\n---\n",
+    ] {
         let e = open(doc, doc.len());
-        let text: String = e.laid().unwrap().blocks.iter().map(|b| b.1.text.to_string()).collect();
-        assert!(!text.contains("```") && !text.contains("---"), "{doc:?} 末尾空行上露出了围栏：{text:?}");
+        let text: String = e
+            .laid()
+            .unwrap()
+            .blocks
+            .iter()
+            .map(|b| b.1.text.to_string())
+            .collect();
+        assert!(
+            !text.contains("```") && !text.contains("---"),
+            "{doc:?} 末尾空行上露出了围栏：{text:?}"
+        );
         let (_, y, _) = e.caret_point().expect("末尾空行上要有光标");
         let below = open(doc, 0).caret_point().unwrap().1;
         assert!(y > below, "{doc:?} 光标应落在块下面的空行上");

@@ -120,9 +120,13 @@ impl Context {
             // A base rect is drawn before everything: over what is drawn before it, it would end up
             // under it instead.
             let over = |r: Rect| visible(r.intersect(rect));
-            let blocked = visible_rect
-                && (non_base_overflow.is_some_and(over) || self.non_base.iter().any(|&r| over(r)));
-            let take = parent_ok && plain && i != 0 && !blocked;
+            // Asked last: it looks through what is drawn before, and few nodes get this far.
+            let blocked = || {
+                visible_rect
+                    && (non_base_overflow.is_some_and(over)
+                        || self.non_base.iter().any(|&r| over(r)))
+            };
+            let take = parent_ok && plain && i != 0 && !blocked();
             let rounded_clip = style.clip && style.radius.max() > 0.0;
             self.chain.push(parent_ok && !has_content && !rounded_clip && (empty || take));
             self.based.push(take);
@@ -234,8 +238,8 @@ impl Context {
         area
     }
 
-    /// 自己滚动内容的自绘区域（antheia patch）：按整物理像素搬移像素，声明新露出的一条和原地
-    /// 绘制的矩形。返回该区域的节点，它自身的变化已被覆盖。
+    /// Moves a custom-drawn editor area by whole physical pixels and redraws the exposed strip and
+    /// any content that stays fixed inside it.
     fn custom_blit(&mut self, renderer: &mut Renderer, area: &mut f32) -> Option<usize> {
         let (id, dy, fixed) = self.custom_scroll.take()?;
         if self.top_layer > 0 || renderer.wallpaper().is_some() || !exact_scale(self.scale) {
@@ -247,18 +251,24 @@ impl Context {
             return None;
         }
         let (w, h) = renderer.logical_size();
-        let clip = self.clips[node].intersect(self.tree.nodes[node].rect).intersect(Rect::new(0.0, 0.0, w, h));
+        let clip = self.clips[node]
+            .intersect(self.tree.nodes[node].rect)
+            .intersect(Rect::new(0.0, 0.0, w, h));
         let px = dy * self.scale;
         if !visible(clip) || (px - px.round()).abs() > 1e-3 || dy.abs() >= clip.h * 0.8 {
             return None;
         }
-        // 区域上面不能再画别的东西。
         let end = self.tree.nodes[node].end as usize;
-        if (end..self.tree.nodes.len()).any(|i| visible(self.reach(i, self.text_pad(i)).intersect(clip))) {
+        if (end..self.tree.nodes.len())
+            .any(|i| visible(self.reach(i, self.text_pad(i)).intersect(clip)))
+        {
             return None;
         }
-        // 没移动时只有原地绘制的矩形在变，如呼吸的光标。
-        let strip = if dy > 0.0 { Rect::new(clip.x, clip.y + clip.h - dy, clip.w, dy) } else { Rect::new(clip.x, clip.y, clip.w, -dy) };
+        let strip = if dy > 0.0 {
+            Rect::new(clip.x, clip.y + clip.h - dy, clip.w, dy)
+        } else {
+            Rect::new(clip.x, clip.y, clip.w, -dy)
+        };
         if dy != 0.0 {
             renderer.scroll_next_frame(clip, 0.0, -dy);
         }
@@ -514,9 +524,13 @@ impl Context {
             (g.colors, g.at, g.via).hash(&mut h);
         }
         style.border_style.hash(&mut h);
-        for (width, color) in [style.border, style.ring].into_iter().flatten() {
-            width.to_bits().hash(&mut h);
-            hash_color(Some(color), &mut h);
+        for line in [style.border, style.ring] {
+            // A border is not a ring of the same width and color.
+            line.is_some().hash(&mut h);
+            if let Some((width, color)) = line {
+                width.to_bits().hash(&mut h);
+                hash_color(Some(color), &mut h);
+            }
         }
         if let Some(s) = style.shadow {
             (s.blur.to_bits(), s.offset.to_bits()).hash(&mut h);
@@ -529,7 +543,7 @@ impl Context {
         let text = |r: &std::ops::Range<u32>| &self.strings[r.start as usize..r.end as usize];
         match &self.elements[i] {
             Content::Box => 0u8.hash(&mut h),
-            Content::Rule => 9u8.hash(&mut h),
+            Content::Rule => 10u8.hash(&mut h),
             Content::Text {
                 text: t,
                 font,

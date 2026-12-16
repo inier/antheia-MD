@@ -12,7 +12,7 @@ Open an [issue](https://github.com/zzhlunark/antheia-MD/issues) and describe wha
 
 ## Building
 
-You need Rust 1.85 or newer (Rust 2024). On Windows, use the MSVC toolchain:
+You need the current stable Rust release (Rust 2024). On Windows, use the MSVC toolchain:
 
 ```powershell
 git clone https://github.com/zzhlunark/antheia-MD.git
@@ -21,6 +21,8 @@ cargo build -p antheia-app --release
 ```
 
 The program ends up in `target/release/antheia-md.exe`. Release builds use full link-time optimization, so the first one takes a while.
+
+On macOS, install Xcode Command Line Tools and use the same Cargo command. The binary ends up in `target/release/antheia-md`. See the [release guide](docs/RELEASE.en.md) for the Universal app bundle and DMG command.
 
 Apart from antheia-app and antheia-view, no crate depends on a window, so they build and test on any platform. On Linux or macOS, `bash scripts/check-windows.sh` checks that the Windows target still compiles.
 
